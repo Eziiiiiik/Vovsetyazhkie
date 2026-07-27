@@ -1,64 +1,36 @@
 // src/modules/character/routes.rs
-use axum::{
-    extract::{Extension, State},
-    http::StatusCode,
-    response::IntoResponse,
-    Json,
-};
-use super::models::*;
-use super::service::CharacterService;
-use crate::modules::user::models::TelegramUser;
+use axum::{extract::{Extension, State}, http::StatusCode, response::IntoResponse, Json};
+use crate::AppState;
+use crate::modules::auth::TelegramUser;
+use super::models::{BoostXpRequest, BoostType};
 
-/// GET /api/character/profile
-/// Получить профиль персонажа
 pub async fn get_profile(
-    State(character_service): State<CharacterService>,
-    Extension(telegram_user): Extension<TelegramUser>,
+    State(state): State<AppState>,
+    Extension(user): Extension<TelegramUser>,
 ) -> Result<impl IntoResponse, StatusCode> {
-    // Сначала находим user_id по telegram_id
-    // (в реальности это должно быть в middleware)
-    let profile = character_service
-        .get_profile(telegram_user.id)
-        .await
-        .map_err(|e| {
-            tracing::error!("Get character profile failed: {}", e);
-            StatusCode::INTERNAL_SERVER_ERROR
-        })?;
-
-    Ok(Json(profile))
-}
-
-/// POST /api/character/boost
-/// Ускоренная прокачка за монеты
-pub async fn boost_xp(
-    State(character_service): State<CharacterService>,
-    Extension(telegram_user): Extension<TelegramUser>,
-    Json(payload): Json<BoostXpRequest>,
-) -> Result<impl IntoResponse, StatusCode> {
-    match character_service.boost_xp(telegram_user.id, payload.boost_type).await {
-        Ok(result) => Ok(Json(result)),
-        Err(e) => {
-            tracing::error!("Boost XP failed: {}", e);
-            if e.to_string().contains("Insufficient") {
-                Err(StatusCode::BAD_REQUEST)
-            } else {
-                Err(StatusCode::INTERNAL_SERVER_ERROR)
-            }
-        }
+    match state.character_service.get_profile(user.id).await {
+        Ok(profile) => Ok(Json(profile)),
+        Err(_) => Err(StatusCode::INTERNAL_SERVER_ERROR),
     }
 }
 
-/// POST /api/character/daily
-/// Забрать ежедневный бонус
-pub async fn claim_daily(
-    State(character_service): State<CharacterService>,
-    Extension(telegram_user): Extension<TelegramUser>,
+pub async fn boost_xp(
+    State(state): State<AppState>,
+    Extension(user): Extension<TelegramUser>,
+    Json(payload): Json<BoostXpRequest>,
 ) -> Result<impl IntoResponse, StatusCode> {
-    match character_service.claim_daily_bonus(telegram_user.id).await {
+    match state.character_service.boost_xp(user.id, payload.boost_type).await {
         Ok(result) => Ok(Json(result)),
-        Err(e) => {
-            tracing::error!("Daily bonus failed: {}", e);
-            Err(StatusCode::INTERNAL_SERVER_ERROR)
-        }
+        Err(_) => Err(StatusCode::BAD_REQUEST),
+    }
+}
+
+pub async fn claim_daily(
+    State(state): State<AppState>,
+    Extension(user): Extension<TelegramUser>,
+) -> Result<impl IntoResponse, StatusCode> {
+    match state.character_service.claim_daily_bonus(user.id).await {
+        Ok(result) => Ok(Json(result)),
+        Err(_) => Err(StatusCode::INTERNAL_SERVER_ERROR),
     }
 }

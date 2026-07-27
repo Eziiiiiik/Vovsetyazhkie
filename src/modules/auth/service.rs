@@ -1,24 +1,15 @@
 // src/modules/auth/service.rs
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, Mac, KeyInit};
 use sha2::Sha256;
 use std::collections::HashMap;
 use super::models::*;
 
 type HmacSha256 = Hmac<Sha256>;
 
+#[derive(Clone)] // <-- Важно: разрешаем клонировать сервис
 pub struct AuthService {
     bot_token: String,
 }
-
-#[derive(Clone)]
-pub struct AuthService {
-    bot_token: String,
-}
-
-impl AuthService {
-    pub fn new(bot_token: String) -> Self {
-        Self { bot_token }
-    }
 
 impl AuthService {
     pub fn new(bot_token: String) -> Self {
@@ -26,12 +17,6 @@ impl AuthService {
     }
 
     /// 🔐 Проверить initData и извлечь пользователя
-    ///
-    /// Это главный метод аутентификации. Он:
-    /// 1. Парсит initData из query string
-    /// 2. Проверяет подпись HMAC-SHA256
-    /// 3. Проверяет срок действия (auth_date)
-    /// 4. Возвращает TelegramUser
     pub fn verify_and_extract_user(&self, init_data_str: &str) -> Result<TelegramUser, AuthError> {
         // 1. Парсим query string в HashMap
         let params = self.parse_init_data(init_data_str)?;
@@ -42,7 +27,6 @@ impl AuthService {
             .ok_or(AuthError::InvalidFormat)?;
 
         // 3. Собираем data_check_string
-        // Это ВСЕ поля кроме hash, отсортированные по алфавиту, объединенные через \n
         let data_check_string = self.build_data_check_string(&params);
 
         // 4. Вычисляем ожидаемый hash
@@ -103,11 +87,6 @@ impl AuthService {
     }
 
     /// Собрать data_check_string
-    ///
-    /// Формула от Telegram:
-    /// 1. Взять все поля кроме hash
-    /// 2. Отсортировать по алфавиту
-    /// 3. Объединить через \n в формате "key=value"
     fn build_data_check_string(&self, params: &HashMap<String, String>) -> String {
         let mut pairs: Vec<(&String, &String)> = params
             .iter()
@@ -126,10 +105,6 @@ impl AuthService {
     }
 
     /// Вычислить HMAC-SHA256
-    ///
-    /// Формула от Telegram:
-    /// 1. secret_key = HMAC-SHA256("WebAppData", bot_token)
-    /// 2. hash = HMAC-SHA256(secret_key, data_check_string)
     fn calculate_hmac(&self, data_check_string: &str) -> Result<String, AuthError> {
         // Шаг 1: Вычисляем secret_key
         let mut mac = HmacSha256::new_from_slice(b"WebAppData")
@@ -148,10 +123,6 @@ impl AuthService {
     }
 
     /// Безопасное сравнение хэшей (constant-time)
-    ///
-    /// Почему constant-time? Чтобы предотвратить timing attacks.
-    /// Если мы используем обычное ==, злоумышленник может по времени ответа
-    /// понять, сколько байт хэша он угадал.
     fn compare_hashes(&self, expected: &str, received: &str) -> Result<bool, AuthError> {
         let expected_bytes = hex::decode(expected)
             .map_err(|_| AuthError::InvalidFormat)?;

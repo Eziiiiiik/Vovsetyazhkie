@@ -22,9 +22,10 @@ pub struct SpinResponse {
     pub is_jackpot: bool,
     pub new_balance: i64,
     pub xp_gained: i64,
+    pub level_up: Option<crate::modules::character::models::LevelUpDetails>,
 }
 
-#[derive(Debug, Clone, FromRow)]
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
 pub struct Spin {
     pub id: i64,
     pub user_id: i64,

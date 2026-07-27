@@ -4,31 +4,37 @@ use std::sync::Arc;
 use super::models::*;
 use super::repository::TapRepository;
 use crate::modules::user::service::UserService;
+use crate::modules::character::service::CharacterService; // <-- ДОБАВЛЕНО
 
 #[derive(Clone)]
 pub struct TapService {
     repository: Arc<TapRepository>,
     user_service: UserService,
+    character_service: CharacterService, // <-- ДОБАВЛЕНО ПОЛЕ
 }
 
 impl TapService {
-    pub fn new(pool: PgPool, user_service: UserService) -> Self {
+    pub fn new(
+        pool: PgPool,
+        user_service: UserService,
+        character_service: CharacterService,
+    ) -> Self {
         Self {
             repository: Arc::new(TapRepository::new(pool)),
             user_service,
+            character_service,
         }
     }
 
-    /// 🎮 Обработать batch тапов
     pub async fn process_taps(
         &self,
         telegram_id: i64,
         request: TapRequest,
     ) -> Result<TapResponse, TapError> {
-        // 1. Валидация запроса (защита от читеров)
+        // 1. Валидация
         let valid_taps = self.validate_taps(&request)?;
 
-        // 2. Получаем или создаем пользователя
+        // 2. Получаем пользователя
         let tg_user = crate::modules::user::models::TelegramUser {
             id: telegram_id,
             username: None,
@@ -38,23 +44,23 @@ impl TapService {
         let user = self.user_service.get_or_create_user(&tg_user).await
             .map_err(|_| TapError::InvalidSession)?;
 
-        // 3. Считаем, сколько энергии добавить
+        // 3. Считаем энергию
         let energy_gained = valid_taps as i64 * user.energy_per_tap as i64;
 
-        // 4. Добавляем энергию (через user_service)
+        // 4. Обновляем баланс
         let updated_user = self.user_service.update_balance(user.id, 0, energy_gained).await
             .map_err(|_| TapError::InvalidSession)?;
 
-        // 5. Добавляем XP (1 XP за каждые 10 тапов)
+        // 5. Добавляем XP через character_service (как в game модуле)
         let xp_gained = (valid_taps / 10) as i64;
-        let (_user, level_up_result) = if xp_gained > 0 {
-            self.user_service.add_xp_and_check_level_up(user.id, xp_gained).await
+        let level_up_result = if xp_gained > 0 {
+            self.character_service.add_xp(user.id, xp_gained).await
                 .map_err(|_| TapError::InvalidSession)?
         } else {
-            (updated_user.clone(), None)
+            None
         };
 
-        // 6. Логируем тапы (для аналитики)
+        // 6. Логируем
         let session_duration_ms = request.session_end - request.session_start;
         let taps_per_second = if session_duration_ms > 0 {
             (valid_taps as f64 / session_duration_ms as f64) * 1000.0
@@ -70,7 +76,7 @@ impl TapService {
             taps_per_second,
         ).await;
 
-        // 7. Возвращаем результат
+        // 7. Возвращаем ответ
         Ok(TapResponse {
             energy_gained,
             new_energy: updated_user.balance_energy,
@@ -81,32 +87,19 @@ impl TapService {
         })
     }
 
-    /// 🛡️ ВАЛИДАЦИЯ ТАПОВ (защита от читеров)
-    ///
-    /// Правила:
-    /// 1. Максимум 100 тапов за запрос
-    /// 2. Максимум 10 тапов в секунду (физический лимит человека)
-    /// 3. Минимальная длительность сессии: taps_count * 100мс
     fn validate_taps(&self, request: &TapRequest) -> Result<i32, TapError> {
-        // Правило 1: Максимум 100 тапов за запрос
         if request.taps_count > 100 {
             return Err(TapError::TooManyTaps);
         }
 
-        // Правило 2: Проверяем длительность сессии
         let session_duration_ms = request.session_end - request.session_start;
-
         if session_duration_ms < 0 {
             return Err(TapError::InvalidSession);
         }
 
-        // Правило 3: Проверяем скорость тапов
-        // Человек физически не может тапать быстрее 10 раз в секунду
-        let max_taps_allowed = (session_duration_ms as f64 / 100.0) as i32; // 10 тапов/сек = 1 тап/100мс
+        let max_taps_allowed = (session_duration_ms as f64 / 100.0) as i32;
 
         if request.taps_count > max_taps_allowed {
-            // Читер пытается тапать слишком быстро
-            // Возвращаем максимальное количество тапов, которое физически возможно
             tracing::warn!(
                 "User tried to tap {} times in {}ms (max allowed: {})",
                 request.taps_count,

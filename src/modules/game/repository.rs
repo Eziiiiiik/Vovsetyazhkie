@@ -2,6 +2,7 @@
 use sqlx::PgPool;
 use super::models::{Spin, SpinType};
 
+#[derive(Clone)]
 pub struct GameRepository {
     pool: PgPool,
 }

@@ -2,26 +2,24 @@
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 
-/// Запрос на тап (клиент отправляет batch)
 #[derive(Debug, Deserialize)]
 pub struct TapRequest {
-    pub taps_count: i32,           // сколько тапов сделал
-    pub session_start: i64,        // timestamp начала сессии (мс)
-    pub session_end: i64,          // timestamp конца сессии (мс)
+    pub taps_count: i32,
+    pub session_start: i64,
+    pub session_end: i64,
 }
 
-/// Ответ на тап
 #[derive(Debug, Serialize)]
 pub struct TapResponse {
     pub energy_gained: i64,
     pub new_energy: i64,
     pub max_energy: i64,
     pub xp_gained: i64,
-    pub level_up: Option<crate::modules::user::models::LevelUpResult>,
-    pub valid_taps: i32,           // сколько тапов засчитано (после фильтрации читеров)
+    pub level_up: Option<crate::modules::character::models::LevelUpDetails>,
+    pub valid_taps: i32,
 }
 
-/// Запись о тапе в БД (для аналитики)
+// 👇 ДОБАВЛЕНА ЭТА СТРУКТУРА ДЛЯ ЛОГИРОВАНИЯ
 #[derive(Debug, Clone, FromRow)]
 pub struct TapLog {
     pub id: i64,
@@ -33,7 +31,6 @@ pub struct TapLog {
     pub created_at: chrono::NaiveDateTime,
 }
 
-/// Ошибки тапалки
 #[derive(Debug, thiserror::Error)]
 pub enum TapError {
     #[error("Too many taps in request (max 100)")]

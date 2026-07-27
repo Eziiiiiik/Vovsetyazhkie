@@ -1,23 +1,16 @@
 // src/modules/game/routes.rs
-use axum::{
-    extract::{Extension, State},
-    http::StatusCode,
-    response::IntoResponse,
-    Json,
-};
-use super::models::*;
-use super::service::GameService;
+use axum::{extract::{Extension, State}, http::StatusCode, response::IntoResponse, Json};
+use crate::AppState;
+use crate::modules::auth::TelegramUser;
+use super::models::SpinRequest;
 
 pub async fn spin(
-    State(game_service): State<GameService>,
-    Extension(user_id): Extension<i64>,
+    State(state): State<AppState>,
+    Extension(user): Extension<TelegramUser>,
     Json(payload): Json<SpinRequest>,
 ) -> Result<impl IntoResponse, StatusCode> {
-    match game_service.process_spin(user_id, payload).await {
+    match state.game_service.process_spin(user.id, payload).await {
         Ok(result) => Ok(Json(result)),
-        Err(e) => {
-            tracing::error!("Spin failed: {}", e);
-            Err(StatusCode::INTERNAL_SERVER_ERROR)
-        }
+        Err(_) => Err(StatusCode::BAD_REQUEST),
     }
 }

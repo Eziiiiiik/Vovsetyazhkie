@@ -5,69 +5,39 @@ use axum::{
     response::IntoResponse,
     Json,
 };
-use serde::Deserialize;
+use crate::AppState; // <-- 1. Импортируем AppState
+use crate::modules::auth::TelegramUser;
 use super::models::*;
-use super::service::PaymentService;
-use crate::modules::user::models::TelegramUser;
 
 /// POST /api/payment/create
-/// Создать платеж (клиент нажал "Купить")
 pub async fn create_payment(
-    State(payment_service): State<PaymentService>,
-    Extension(telegram_user): Extension<TelegramUser>,
+    State(state): State<AppState>, // <-- 2. Принимаем AppState
+    Extension(user): Extension<TelegramUser>,
     Json(payload): Json<CreatePaymentRequest>,
 ) -> Result<impl IntoResponse, StatusCode> {
-    match payment_service.create_payment(telegram_user.id, payload).await {
+    // 3. Используем state.payment_service
+    match state.payment_service.create_payment(user.id, payload).await {
         Ok(result) => Ok(Json(result)),
-        Err(e) => {
-            tracing::error!("Create payment failed: {}", e);
-            Err(StatusCode::INTERNAL_SERVER_ERROR)
-        }
+        Err(_) => Err(StatusCode::INTERNAL_SERVER_ERROR),
     }
 }
 
 /// POST /api/payment/webhook
-/// Webhook от Telegram (когда платеж прошел)
-///
-/// ⚠️ ВАЖНО: Этот роут НЕ должен требовать initData!
-/// Telegram отправляет webhook от своего имени, а не от пользователя.
-#[derive(Debug, Deserialize)]
-pub struct TelegramWebhook {
-    pub update_id: i64,
-    pub pre_checkout_query: Option<TelegramPreCheckoutQuery>,
-    pub message: Option<TelegramMessage>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct TelegramMessage {
-    pub message_id: i64,
-    pub from: TelegramUser,
-    pub successful_payment: Option<TelegramSuccessfulPayment>,
-}
-
 pub async fn webhook(
-    State(payment_service): State<PaymentService>,
-    Json(payload): Json<TelegramWebhook>,
+    State(state): State<AppState>, // <-- То же самое здесь
+    Json(payload): Json<crate::modules::payment::models::TelegramWebhook>,
 ) -> Result<impl IntoResponse, StatusCode> {
-    // Обрабатываем pre-checkout query
     if let Some(pre_checkout) = payload.pre_checkout_query {
-        if let Err(e) = payment_service.handle_pre_checkout(pre_checkout).await {
-            tracing::error!("Pre-checkout failed: {}", e);
-        }
+        let _ = state.payment_service.handle_pre_checkout(pre_checkout).await;
     }
 
-    // Обрабатываем успешный платеж
     if let Some(message) = payload.message {
         if let Some(successful_payment) = message.successful_payment {
-            if let Err(e) = payment_service
+            let _ = state.payment_service
                 .handle_successful_payment(message.from.id, successful_payment)
-                .await
-            {
-                tracing::error!("Successful payment handling failed: {}", e);
-            }
+                .await;
         }
     }
 
-    // Всегда возвращаем 200 OK (иначе Telegram будет重试)
     Ok(StatusCode::OK)
 }

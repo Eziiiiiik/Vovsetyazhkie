@@ -34,7 +34,7 @@ pub struct Character {
 }
 
 /// Публичный профиль персонажа (для клиента)
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct CharacterProfile {
     pub level: i32,
     pub xp: i64,
@@ -144,7 +144,7 @@ pub struct XpBoostResponse {
 }
 
 /// Детали level up (для красивой анимации на клиенте)
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LevelUpDetails {
     pub old_level: i32,
     pub new_level: i32,

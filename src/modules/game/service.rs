@@ -4,17 +4,25 @@ use sqlx::PgPool;
 use super::models::*;
 use super::repository::GameRepository;
 use crate::modules::user::service::UserService;
+use crate::modules::character::service::CharacterService; // <-- Добавили импорт
 
+#[derive(Clone)] // <-- Теперь это единственная структура GameService
 pub struct GameService {
     repository: GameRepository,
     user_service: UserService,
+    character_service: CharacterService, // <-- 3-й параметр
 }
 
 impl GameService {
-    pub fn new(pool: PgPool, user_service: UserService) -> Self {
+    pub fn new(
+        pool: PgPool,
+        user_service: UserService,
+        character_service: CharacterService, // <-- 3-й параметр
+    ) -> Self {
         Self {
             repository: GameRepository::new(pool),
             user_service,
+            character_service,
         }
     }
 
@@ -34,8 +42,10 @@ impl GameService {
                 }
             }
             SpinType::Star => {
-                // Для звёздных спинов проверяем Stars (упрощенно)
-                // В реальности тут будет проверка через Telegram API
+                // Для звёздных спинов проверяем монеты (или Stars, в зависимости от логики)
+                if user.balance_coins < request.bet_amount {
+                    return Err(anyhow::anyhow!("Insufficient coins for star spin"));
+                }
             }
         }
 
@@ -43,16 +53,18 @@ impl GameService {
         let spin_result = self.calculate_spin(&user, &request)?;
 
         // 4. Обновляем баланс пользователя
-        let new_balance = match request.spin_type {
-            SpinType::Normal => user.balance_energy - request.bet_amount + spin_result.win_amount,
-            SpinType::Star => user.balance_coins + spin_result.win_amount,
+        let (new_coins, new_energy) = match request.spin_type {
+            SpinType::Normal => (
+                user.balance_coins + spin_result.win_amount,
+                user.balance_energy - request.bet_amount,
+            ),
+            SpinType::Star => (
+                user.balance_coins - request.bet_amount + spin_result.win_amount,
+                user.balance_energy, // Энергия не тратится на звездные спины
+            ),
         };
 
-        self.user_service.update_balance(
-            user_id,
-            if request.spin_type == SpinType::Star { new_balance } else { user.balance_coins },
-            if request.spin_type == SpinType::Normal { new_balance } else { user.balance_energy },
-        ).await?;
+        self.user_service.update_balance(user_id, new_coins, new_energy).await?;
 
         // 5. Сохраняем спин в историю
         self.repository.save_spin(
@@ -64,15 +76,16 @@ impl GameService {
             spin_result.is_jackpot,
         ).await?;
 
-        // 6. Добавляем XP
-        self.user_service.add_xp(user_id, spin_result.xp_gained).await?;
+        // 6. Добавляем XP через character_service
+        let level_up = self.character_service.add_xp(user_id, spin_result.xp_gained).await?;
 
         Ok(SpinResponse {
             symbols: spin_result.symbols,
             win_amount: spin_result.win_amount,
             is_jackpot: spin_result.is_jackpot,
-            new_balance,
+            new_balance: if request.spin_type == SpinType::Normal { new_energy } else { new_coins },
             xp_gained: spin_result.xp_gained,
+            level_up,
         })
     }
 
@@ -186,6 +199,7 @@ impl GameService {
     }
 }
 
+#[derive(Clone)]
 struct SpinResult {
     symbols: Vec<String>,
     win_amount: i64,
